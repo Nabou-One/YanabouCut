@@ -232,12 +232,12 @@ def run_job(searches, wait_seconds=None):
       - parcours des resultats filtres dans l'ordre, skip si ID deja dans json
       - download + renommage video_N (compteur persistant) + enregistrement
         (nouveau_nom, identifiant_unique, tags uniquement)
-      - pause aleatoire 2-10s entre chaque video
+      - pause aleatoire 2-15s entre chaque video
       - si epuise (0..5 obtenus) -> recherche suivante
-      - pause aleatoire 10s-3min entre recherches (sauf apres la derniere)
+      - pause aleatoire 2-15s entre recherches (sauf apres la derniere)
     A la fin de la derniere recherche : arret total, attente d'un nouveau JSON.
     wait_seconds : si defini (tests), force la pause inter-recherches ;
-      sinon tirage aleatoire 60-900s.
+      sinon tirage aleatoire 2-15s.
     """
     from django.conf import settings
     api_key = getattr(settings, "PIXABAY_API_KEY", "")
@@ -292,7 +292,7 @@ def run_job(searches, wait_seconds=None):
         if not filtered:
             _push_log(f"[{key}] Aucune video valable : recherche suivante.")
             if idx < len(keys) - 1:
-                pause_search = wait_seconds if wait_seconds is not None else random.randint(10, 180)
+                pause_search = wait_seconds if wait_seconds is not None else random.randint(2, 15)
                 if pause_search > 0:
                     _push_log(f"[{key}] J'attends {pause_search}s avant {keys[idx+1]}.")
                     _set_step(f"J'attends {pause_search}s avant {keys[idx+1]} ({key} finie).")
@@ -420,7 +420,7 @@ def run_job(searches, wait_seconds=None):
             _push_log(f"[{key}] Envoyee sur Drive (compte {account_used}) et supprimee du site.")
 
             if downloaded_this_search < target:
-                pause_video = random.randint(2, 10)
+                pause_video = random.randint(2, 15)
                 _push_log(f"[{key}] J'attends {pause_video}s avant la video suivante.")
                 _set_step(f"J'attends {pause_video}s avant la video suivante ({key}).")
                 time.sleep(pause_video)
@@ -429,10 +429,10 @@ def run_job(searches, wait_seconds=None):
             break
         _push_log(f"[{key}] Recherche {key} finie : {downloaded_this_search}/{target} video(s).")
         if idx < len(keys) - 1:
-            pause_search = wait_seconds if wait_seconds is not None else random.randint(10, 180)
+            pause_search = wait_seconds if wait_seconds is not None else random.randint(2, 15)
             if pause_search > 0:
-                _push_log(f"J'attends {pause_search}s ({pause_search // 60} min {pause_search % 60}s) avant {keys[idx+1]}.")
-                _set_step(f"J'attends {pause_search // 60} min {pause_search % 60}s avant {keys[idx+1]}.")
+                _push_log(f"J'attends {_format_pause(pause_search)} avant {keys[idx+1]}.")
+                _set_step(f"J'attends {_format_pause(pause_search)} avant {keys[idx+1]}.")
                 time.sleep(pause_search)
 
     _push_log("Fini pour toutes les recherches. Rechargez un nouveau JSON pour relancer.")
@@ -483,13 +483,13 @@ def _format_pause(seconds):
 def run_all_queued():
     """Traite TOUTE la file, JSON par JSON, sans intervention.
 
-    - Dans un JSON : recherches a la suite, pause aleatoire 10s-3min entre elles.
-    - Entre deux JSON : pause aleatoire 1h-2h.
+    - Dans un JSON : recherches a la suite, pause aleatoire 2-15s entre elles.
+    - Entre deux JSON : pause aleatoire 2-15s.
     - S'arrete si file vide ou Drive bloque (la suite attendra).
     """
     from django.conf import settings
-    pause_min = int(getattr(settings, "QUEUE_SEARCH_PAUSE_MIN", 10))
-    pause_max = int(getattr(settings, "QUEUE_SEARCH_PAUSE", 180))
+    pause_min = int(getattr(settings, "QUEUE_SEARCH_PAUSE_MIN", 2))
+    pause_max = int(getattr(settings, "QUEUE_SEARCH_PAUSE", 15))
     with _job_lock:
         if _job_state["running"] or _job_state["queue_running"]:
             return False
@@ -513,7 +513,7 @@ def run_all_queued():
                     return True
                 if not progressed:
                     # Verrou occupe (autre passage en cours) : inutile de boucler,
-                    # on s'arrete proprement au lieu d'attendre 15min-1h pour rien.
+                    # on s'arrete proprement au lieu d'attendre pour rien.
                     _push_log("Passage impossible (verrou occupe) : j'arrete tout.")
                     return True
                 nxt = next_queued_task()
@@ -524,7 +524,7 @@ def run_all_queued():
                     time.sleep(pause)
             if next_queued_task() is None:
                 break
-            pause = random.randint(900, 3600)
+            pause = random.randint(2, 15)
             _push_log(f"JSON {fpath.name} fini. J'attends {_format_pause(pause)} avant le JSON suivant.")
             _set_step(f"JSON {fpath.name} fini. J'attends {_format_pause(pause)} avant le JSON suivant.")
             time.sleep(pause)

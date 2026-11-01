@@ -69,7 +69,7 @@ def index(request):
                     if not searches:
                         raise ValueError("aucune requete valide")
                     # Toujours en file + demarrage auto : tout s'enchaine seul,
-                    # y compris les JSON deja en attente (pause 1h-2h entre JSON).
+                    # y compris les JSON deja en attente (pause 2-15s entre JSON).
                     fname = enqueue_searches(searches, original_name=json_file.name)
                     queued.append((json_file.name, fname, len(searches)))
                 except Exception as e:

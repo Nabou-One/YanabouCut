@@ -133,10 +133,10 @@ DRIVE_BACKUP_FOLDER_ID = os.environ.get('DRIVE_BACKUP_FOLDER_ID', '139P1RAUHCZBq
 # `python manage.py process_queue` traite UNE recherche par passage).
 PIPELINE_MODE = os.environ.get('PIPELINE_MODE', 'thread')
 QUEUE_DIR = BASE_DIR / 'job_queue'
-# Pause entre deux recherches en mode boucle : tirage aleatoire entre
-# QUEUE_SEARCH_PAUSE_MIN (10 s par defaut) et QUEUE_SEARCH_PAUSE (3 min par defaut).
-QUEUE_SEARCH_PAUSE = int(os.environ.get('QUEUE_SEARCH_PAUSE', '180'))
-QUEUE_SEARCH_PAUSE_MIN = int(os.environ.get('QUEUE_SEARCH_PAUSE_MIN', '10'))
+# Pause entre deux recherches : tirage aleatoire entre
+# QUEUE_SEARCH_PAUSE_MIN (2 s par defaut) et QUEUE_SEARCH_PAUSE (15 s par defaut).
+QUEUE_SEARCH_PAUSE = int(os.environ.get('QUEUE_SEARCH_PAUSE', '15'))
+QUEUE_SEARCH_PAUSE_MIN = int(os.environ.get('QUEUE_SEARCH_PAUSE_MIN', '2'))
 
 
 # Email

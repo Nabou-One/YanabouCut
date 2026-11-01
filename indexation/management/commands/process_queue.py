@@ -6,7 +6,7 @@ from indexation.services import process_next_queued
 class Command(BaseCommand):
     help = ("Traite la file d'attente (UNE recherche par passage, sans pause "
             "longue, pour tache planifiee). Avec --loop : vide toute la file, "
-            "JSON par JSON (pause 10s-3min entre recherches, 1h-2h entre JSON).")
+            "JSON par JSON (pause 2-15s entre recherches, 2-15s entre JSON).")
 
     def add_arguments(self, parser):
         parser.add_argument("--loop", action="store_true",
