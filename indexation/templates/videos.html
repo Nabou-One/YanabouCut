@@ -58,6 +58,7 @@
         .vrow.done .vinfo { opacity: .55; }
         .vrow.done .vinfo .nm { text-decoration: line-through; }
         .vrow.current { background: #eef2ff; border-radius: 10px; }
+        .vrow.failed { background: #fff7ed; border-left: 4px solid #f59e0b; border-radius: 10px; }
         .msg { border-radius: 12px; padding: 12px 14px; font-size: .88rem; margin-bottom: 14px; }
         .msg.ok { background: #dcfce7; color: #166534; }
         .msg.err { background: #fee2e2; color: #b91c1c; }
@@ -205,6 +206,11 @@ function downloadSelected() {
     Array.from(done).forEach(function(id) { if (!validIds.has(id)) { done.delete(id); } });
 
     var running = false, stopRequested = false, controller = null, currentItem = null, lastError = '';
+    var failed = new Set();
+    var consecutiveFailures = 0;
+    var networkPause = false;
+    var MAX_ATTEMPTS = 5;          // essais automatiques par video
+    var MAX_CONSECUTIVE = 3;       // pause seulement apres 3 videos en echec de suite
     var btn = document.getElementById('dl-all-btn');
     var resetBtn = document.getElementById('dl-reset-btn');
     var fill = document.getElementById('dl-fill');
@@ -225,6 +231,7 @@ function downloadSelected() {
             var cb = row.querySelector('.vcheck');
             var link = row.querySelector('.row-dl');
             row.classList.toggle('done', isDone);
+            row.classList.toggle('failed', !isDone && failed.has(it.id));
             row.classList.toggle('current', running && currentItem === it);
             if (cb) {
                 cb.disabled = isDone;
@@ -248,7 +255,7 @@ function downloadSelected() {
         var total = items.length, count = done.size, p = pct();
         var complete = total > 0 && count >= total;
         fill.style.width = p + '%';
-        resetBtn.style.display = (count > 0 && !running) ? '' : 'none';
+        resetBtn.style.display = ((count > 0 || failed.size > 0) && !running) ? '' : 'none';
         if (complete) {
             btn.disabled = true;
             btn.className = 'btn green';
@@ -259,14 +266,20 @@ function downloadSelected() {
             btn.className = 'btn dark';
             btn.textContent = 'Mettre en pause (' + p + ' %)';
             statusEl.textContent = 'Téléchargement de ' + (count + 1) + ' / ' + total + (currentItem ? ' : ' + currentItem.name : '') + '…';
-        } else if (count > 0 || lastError) {
+        } else if (count > 0 || failed.size > 0 || lastError) {
             btn.disabled = false;
-            btn.className = 'btn indigo';
-            btn.textContent = 'Reprendre (' + p + ' %)';
-            if (lastError) {
-                statusEl.textContent = 'En pause à ' + count + ' / ' + total + ' (' + lastError + '). Cliquez sur « Reprendre » pour continuer à la prochaine vidéo non téléchargée.';
+            if (failed.size > 0) {
+                btn.className = 'btn red';
+                btn.textContent = 'Réessayer les échecs (' + p + ' %)';
+                statusEl.textContent = failed.size + ' vidéo(s) en échec. Cliquez sur « Réessayer les échecs » pour les reprendre ; les autres restent téléchargées.';
             } else {
-                statusEl.textContent = 'En pause à ' + count + ' / ' + total + ' vidéos. Cliquez sur « Reprendre » pour continuer là où vous en étiez.';
+                btn.className = 'btn indigo';
+                btn.textContent = 'Reprendre (' + p + ' %)';
+                if (lastError) {
+                    statusEl.textContent = 'En pause à ' + count + ' / ' + total + ' (' + lastError + '). Cliquez sur « Reprendre » pour continuer à la prochaine vidéo non téléchargée.';
+                } else {
+                    statusEl.textContent = 'En pause à ' + count + ' / ' + total + ' vidéos. Cliquez sur « Reprendre » pour continuer là où vous en étiez.';
+                }
             }
         } else {
             btn.disabled = false;
@@ -286,7 +299,9 @@ function downloadSelected() {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
+        // Libere la memoire vite : garder 100 blobs en vie faisait echouer
+        // les telechargements suivants sur les navigateurs limites en RAM.
+        setTimeout(function() { URL.revokeObjectURL(url); }, 4000);
     }
 
     async function runLoop() {
@@ -295,38 +310,69 @@ function downloadSelected() {
         stopRequested = false;
         lastError = '';
         currentItem = null;
+        failed.clear();
+        consecutiveFailures = 0;
         updateUI();
-        while (!stopRequested) {
-            var next = items.find(function(it) { return !done.has(it.id); });
-            if (!next) { break; }
-            currentItem = next;
-            updateUI();
-            controller = new AbortController();
-            try {
-                var res = await fetch(next.url, {cache: 'no-store', credentials: 'same-origin', signal: controller.signal});
-                if (!res.ok) {
-                    var detail = '';
-                    try { detail = (await res.text()).slice(0, 180); } catch (e2) {}
-                    throw new Error('HTTP ' + res.status + (detail ? ' : ' + detail : ''));
-                }
-                var blob = await res.blob();
+        var queue = items.filter(function(it) { return !done.has(it.id); });
+        for (var qi = 0; qi < queue.length; qi++) {
+            if (stopRequested) { break; }
+            var next = queue[qi];
+            var ok = false;
+            for (var attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
                 if (stopRequested) { break; }
-                triggerBrowserDownload(blob, next.name);
-                done.add(next.id);
-                save();
-                lastError = '';
+                currentItem = next;
+                updateUI();
+                controller = new AbortController();
+                try {
+                    var res = await fetch(next.url, {cache: 'no-store', credentials: 'same-origin', signal: controller.signal});
+                    if (!res.ok) {
+                        var detail = '';
+                        try { detail = (await res.text()).slice(0, 180); } catch (e2) {}
+                        throw new Error('HTTP ' + res.status + (detail ? ' : ' + detail : ''));
+                    }
+                    var blob = await res.blob();
+                    if (stopRequested) { break; }
+                    triggerBrowserDownload(blob, next.name);
+                    done.add(next.id);
+                    failed.delete(next.id);
+                    save();
+                    lastError = '';
+                    currentItem = null;
+                    consecutiveFailures = 0;
+                    ok = true;
+                    updateUI();
+                    break;
+                } catch (err) {
+                    if (err && err.name === 'AbortError') {
+                        if (!lastError) { lastError = 'téléchargement arrêté'; }
+                        break;
+                    }
+                    lastError = (err && err.message) ? err.message : 'connexion interrompue';
+                    if (!navigator.onLine) {
+                        networkPause = true;
+                        stopRequested = true;
+                        break;
+                    }
+                    if (attempt < MAX_ATTEMPTS) {
+                        statusEl.textContent = 'Problème sur ' + next.name + ' (essai ' + attempt + '/' + MAX_ATTEMPTS + ') : ' + lastError + '. Nouvel essai…';
+                        await sleep(Math.min(2000 * attempt, 8000));
+                    }
+                } finally {
+                    controller = null;
+                }
+            }
+            if (stopRequested) { break; }
+            if (!ok) {
+                failed.add(next.id);
+                consecutiveFailures += 1;
                 currentItem = null;
                 updateUI();
-                await sleep(900);
-            } catch (err) {
-                if (err && err.name === 'AbortError') {
-                    if (!lastError) { lastError = 'téléchargement arrêté'; }
-                } else {
-                    lastError = (err && err.message) ? err.message : 'connexion interrompue';
+                if (consecutiveFailures >= MAX_CONSECUTIVE) {
+                    lastError = 'plusieurs vidéos en échec de suite (' + lastError + ')';
+                    break;
                 }
-                break;
-            } finally {
-                controller = null;
+            } else {
+                await sleep(1200);
             }
         }
         if (!stopRequested && items.every(function(it) { return done.has(it.id); })) { lastError = ''; }
@@ -348,6 +394,7 @@ function downloadSelected() {
         if (running) { return; }
         if (!confirm('Effacer l\'historique de téléchargement de ce compte ? Les vidéos déjà téléchargées ne seront plus grisées.')) { return; }
         done.clear();
+        failed.clear();
         lastError = '';
         save();
         updateUI();
@@ -355,9 +402,19 @@ function downloadSelected() {
 
     window.addEventListener('offline', function() {
         if (running) {
+            networkPause = true;
             lastError = 'connexion internet perdue';
             stopRequested = true;
             if (controller) { controller.abort(); }
+        }
+    });
+
+    window.addEventListener('online', function() {
+        if (networkPause && !running) {
+            networkPause = false;
+            lastError = '';
+            statusEl.textContent = 'Connexion retrouvée : reprise automatique dans 3 s…';
+            setTimeout(function() { if (!running) { runLoop(); } }, 3000);
         }
     });
 

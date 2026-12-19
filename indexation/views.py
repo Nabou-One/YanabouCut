@@ -1,5 +1,6 @@
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -321,6 +322,18 @@ def videos_delete(request, account):
     return redirect("videos_account", account=account)
 
 
+def _log_download_error(account, file_id, message):
+    """Journal local des erreurs de telechargement (job_queue est ignore par git)."""
+    try:
+        path = Path(settings.QUEUE_DIR) / "download_errors.log"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{stamp} | compte {account} | {file_id} | {message}\n")
+    except Exception:
+        pass
+
+
 def videos_download_file(request, account, file_id):
     """Relais de telechargement d'une video Drive vers le navigateur.
 
@@ -332,6 +345,7 @@ def videos_download_file(request, account, file_id):
         account = int(account)
         upstream = DriveAPI(account).open_download(file_id)
     except Exception as e:
+        _log_download_error(account, file_id, f"ouverture impossible : {str(e)[:300]}")
         return HttpResponse(
             f"Telechargement impossible : {str(e)[:200]}",
             status=502, content_type="text/plain; charset=utf-8",
@@ -346,6 +360,9 @@ def videos_download_file(request, account, file_id):
             for chunk in upstream.iter_content(chunk_size=1024 * 1024):
                 if chunk:
                     yield chunk
+        except Exception as e:
+            _log_download_error(account, file_id, f"flux interrompu : {str(e)[:300]}")
+            raise
         finally:
             upstream.close()
 
