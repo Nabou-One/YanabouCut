@@ -72,6 +72,13 @@
         .vinfo .nm { font-weight: 700; font-size: .88rem; word-break: break-all; }
         .vinfo .mt { font-size: .75rem; color: #6b7280; }
         .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+        .range { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .range input[type=number] {
+            width: 74px; min-height: 38px; border: 1px solid #cbd5e1; border-radius: 10px;
+            padding: 6px 8px; font-size: .9rem; color: #1f2937; background: #fff;
+        }
+        .range input[type=number]:focus { outline: 2px solid #c7d2fe; border-color: #4f46e5; }
+        .vrow.selected { background: #eef2ff; border-radius: 10px; }
         .small { font-size: .78rem; color: #6b7280; }
         .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
         .toolbar a { color: #4f46e5; font-weight: 700; text-decoration: none; font-size: .9rem; }
@@ -132,6 +139,14 @@
                 {% csrf_token %}
                 <div class="actions">
                     <label class="small"><input type="checkbox" id="check-all" style="width:18px;height:18px;vertical-align:middle;"> Toutes</label>
+                    <span class="range">
+                        <label class="small" for="range-from">Plage :</label>
+                        <input type="number" id="range-from" min="1" max="9999" inputmode="numeric" placeholder="23" aria-label="Premiere video de la plage">
+                        <span class="small">à</span>
+                        <input type="number" id="range-to" min="1" max="9999" inputmode="numeric" placeholder="45" aria-label="Derniere video de la plage">
+                        <button type="button" class="btn grey small-btn" onclick="selectRange()">Sélectionner la plage</button>
+                    </span>
+                    <span class="small" id="sel-count">0 sélectionnée(s)</span>
                     <button type="button" class="btn indigo small-btn" onclick="downloadSelected()">Telecharger la selection</button>
                     <button type="submit" class="btn red small-btn" onclick="return confirm('Mettre a la corbeille les videos selectionnees ?')">Supprimer la selection</button>
                 </div>
@@ -160,6 +175,7 @@ if (checkAll) {
         for (var i = 0; i < boxes.length; i++) {
             if (!boxes[i].disabled) { boxes[i].checked = this.checked; }
         }
+        updateSelCount();
     });
 }
 function downloadSelected() {
@@ -179,6 +195,86 @@ function downloadSelected() {
     }
     next();
 }
+
+// --- Selection par plage (ex. video_23 a video_45) -------------------------
+function videoNumber(row) {
+    var name = row.getAttribute('data-video-name') || '';
+    var m = name.match(/video[_\-\s]*(\d+)/i) || name.match(/(\d+)/);
+    if (m) { return parseInt(m[1], 10); }
+    var rows = document.querySelectorAll('[data-video-row]');
+    for (var i = 0; i < rows.length; i++) {
+        if (rows[i] === row) { return i + 1; }
+    }
+    return 0;
+}
+
+function updateSelCount() {
+    var boxes = document.querySelectorAll('input[name="file_ids"]');
+    var selected = 0, selectable = 0;
+    for (var i = 0; i < boxes.length; i++) {
+        if (!boxes[i].disabled) {
+            selectable++;
+            if (boxes[i].checked) { selected++; }
+        }
+    }
+    var el = document.getElementById('sel-count');
+    if (el) { el.textContent = selected + ' sélectionnée(s)'; }
+    var rows = document.querySelectorAll('[data-video-row]');
+    for (var j = 0; j < rows.length; j++) {
+        var cb = rows[j].querySelector('.vcheck');
+        if (cb) { rows[j].classList.toggle('selected', cb.checked && !cb.disabled); }
+    }
+    var all = document.getElementById('check-all');
+    if (all) {
+        all.checked = selected > 0 && selected === selectable;
+        all.indeterminate = selected > 0 && selected < selectable;
+    }
+}
+
+function selectRange() {
+    var fromEl = document.getElementById('range-from');
+    var toEl = document.getElementById('range-to');
+    if (!fromEl || !toEl) { return; }
+    var from = parseInt(fromEl.value, 10);
+    var to = parseInt(toEl.value, 10);
+    if (!isFinite(from) || !isFinite(to)) {
+        alert('Entrez deux numéros de vidéos (ex. 23 et 45).');
+        return;
+    }
+    if (from > to) { var tmp = from; from = to; to = tmp; }
+    var rows = document.querySelectorAll('[data-video-row]');
+    var selected = 0;
+    for (var i = 0; i < rows.length; i++) {
+        var cb = rows[i].querySelector('.vcheck');
+        if (!cb) { continue; }
+        cb.checked = false;
+        if (cb.disabled) { continue; }
+        var num = videoNumber(rows[i]);
+        if (num >= from && num <= to) {
+            cb.checked = true;
+            selected++;
+        }
+    }
+    updateSelCount();
+    if (selected === 0) {
+        alert('Aucune vidéo entre ' + from + ' et ' + to + '.');
+    } else {
+        var first = document.querySelector('[data-video-row].selected');
+        if (first && first.scrollIntoView) { first.scrollIntoView({block: 'nearest'}); }
+    }
+}
+
+document.addEventListener('change', function(e) {
+    if (e.target && e.target.name === 'file_ids') { updateSelCount(); }
+});
+['range-from', 'range-to'].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) {
+        el.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') { e.preventDefault(); selectRange(); }
+        });
+    }
+});
 
 // --- Telechargement automatique de toutes les videos du compte ------------
 (function() {
@@ -249,6 +345,7 @@ function downloadSelected() {
                 }
             }
         });
+        updateSelCount();
     }
 
     function updateUI() {
