@@ -1,12 +1,9 @@
 import json
-import re
-from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib import messages
-from django.http import FileResponse, Http404, HttpResponse, JsonResponse, StreamingHttpResponse
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import redirect, render
 
 from .services import (
@@ -225,13 +222,6 @@ def retry_drive(request):
     return redirect("home")
 
 
-def _video_sort_key(v):
-    """Cle de tri : numero du nom (video_1 < video_2 < video_10), sinon date."""
-    name = v.get("name", "") or ""
-    nums = [int(n) for n in re.findall(r"\d+", name)]
-    return (0 if nums else 1, nums, v.get("date", ""), name.lower())
-
-
 def _drive_accounts():
     """Comptes connus (mapping) pour les onglets de la page videos."""
     from indexation.drive import load_mapping
@@ -271,9 +261,6 @@ def videos_page(request, account=1):
                     "resolution": f"{w}x{h}" if w and h else "—",
                     "download_url": f"https://drive.usercontent.google.com/download?id={f['id']}&export=download&confirm=t",
                 })
-            # Du plus ancien au plus recent : video_1, video_2, ... video_100
-            # (tri numerique sur le nom, puis date pour les noms sans numero).
-            videos.sort(key=_video_sort_key)
             try:
                 q = api.quota()
                 if q["limited"]:
@@ -320,63 +307,6 @@ def videos_delete(request, account):
     else:
         messages.success(request, f"{ok} video(s) mise(s) a la corbeille.")
     return redirect("videos_account", account=account)
-
-
-def _log_download_error(account, file_id, message):
-    """Journal local des erreurs de telechargement (job_queue est ignore par git)."""
-    try:
-        path = Path(settings.QUEUE_DIR) / "download_errors.log"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(f"{stamp} | compte {account} | {file_id} | {message}\n")
-    except Exception:
-        pass
-
-
-def videos_download_file(request, account, file_id):
-    """Relais de telechargement d'une video Drive vers le navigateur.
-
-    Le navigateur telecharge depuis notre domaine (meme origine) : le JS peut
-    donc suivre la fin reelle de chaque video, la marquer et enchainer.
-    """
-    from indexation.drive import DriveAPI
-    try:
-        account = int(account)
-        upstream = DriveAPI(account).open_download(file_id)
-    except Exception as e:
-        _log_download_error(account, file_id, f"ouverture impossible : {str(e)[:300]}")
-        return HttpResponse(
-            f"Telechargement impossible : {str(e)[:200]}",
-            status=502, content_type="text/plain; charset=utf-8",
-        )
-    name = (request.GET.get("name") or f"video_{file_id}.mp4").strip()
-    name = re.sub(r'[\\/:*?"<>|\r\n]+', "_", name)[:180] or f"video_{file_id}.mp4"
-    if "." not in name:
-        name += ".mp4"
-
-    def stream():
-        try:
-            for chunk in upstream.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    yield chunk
-        except Exception as e:
-            _log_download_error(account, file_id, f"flux interrompu : {str(e)[:300]}")
-            raise
-        finally:
-            upstream.close()
-
-    response = StreamingHttpResponse(stream(), content_type="video/mp4")
-    length = upstream.headers.get("Content-Length")
-    if length:
-        response["Content-Length"] = length
-    ascii_name = name.encode("ascii", "ignore").decode().strip() or "video.mp4"
-    response["Content-Disposition"] = (
-        f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name)}'
-    )
-    response["Cache-Control"] = "no-store"
-    response["X-Accel-Buffering"] = "no"
-    return response
 
 
 def download_site_json(request):
