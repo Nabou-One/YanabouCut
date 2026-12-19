@@ -38,9 +38,26 @@
             padding: 11px 16px; text-decoration: none;
         }
         .btn.indigo { background: #4f46e5; color: #fff; }
+        .btn.dark { background: #111827; color: #fff; }
+        .btn.green { background: #16a34a; color: #fff; }
         .btn.red { background: #dc2626; color: #fff; }
         .btn.grey { background: #e2e8f0; color: #475569; }
         .btn.small-btn { min-height: 38px; padding: 8px 14px; font-size: .8rem; }
+        .btn:disabled, .btn.disabled { opacity: .55; cursor: not-allowed; pointer-events: none; }
+        .dlbox {
+            background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px;
+            padding: 14px; margin-bottom: 14px;
+        }
+        .dlhead { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+        .dlbar { background: #e2e8f0; border-radius: 999px; height: 14px; overflow: hidden; margin: 12px 0 8px; }
+        .dlfill {
+            background: linear-gradient(90deg, #16a34a, #4f46e5);
+            height: 100%; width: 0%; border-radius: 999px; transition: width .4s;
+        }
+        .vrow.done { background: #f1f5f9; border-radius: 10px; }
+        .vrow.done .vinfo { opacity: .55; }
+        .vrow.done .vinfo .nm { text-decoration: line-through; }
+        .vrow.current { background: #eef2ff; border-radius: 10px; }
         .msg { border-radius: 12px; padding: 12px 14px; font-size: .88rem; margin-bottom: 14px; }
         .msg.ok { background: #dcfce7; color: #166534; }
         .msg.err { background: #fee2e2; color: #b91c1c; }
@@ -98,6 +115,18 @@
 
         {% if videos %}
         <div class="card">
+            <div class="dlbox" id="dl-box" data-account="{{ current_account }}">
+                <div class="dlhead">
+                    <button type="button" class="btn green" id="dl-all-btn">Tout telecharger (0 %)</button>
+                    <button type="button" class="btn grey small-btn" id="dl-reset-btn" style="display:none;">Reinitialiser</button>
+                </div>
+                <div class="dlbar"><div class="dlfill" id="dl-fill"></div></div>
+                <div class="small" id="dl-status"></div>
+                <div class="small" id="dl-hint" style="margin-top:4px;color:#9ca3af;">
+                    Telechargement automatique de la plus ancienne (1) a la plus recente ({{ videos|length }}).
+                    Si le navigateur demande d'autoriser les telechargements multiples, acceptez.
+                </div>
+            </div>
             <form method="POST" action="{% url 'videos-delete' account=current_account %}" id="bulk-form">
                 {% csrf_token %}
                 <div class="actions">
@@ -106,13 +135,14 @@
                     <button type="submit" class="btn red small-btn" onclick="return confirm('Mettre a la corbeille les videos selectionnees ?')">Supprimer la selection</button>
                 </div>
                 {% for v in videos %}
-                <div class="vrow">
-                    <input type="checkbox" name="file_ids" value="{{ v.id }}" data-url="{{ v.download_url }}" data-name="{{ v.name }}">
+                <div class="vrow" data-video-row data-video-id="{{ v.id }}" data-video-name="{{ v.name }}"
+                     data-video-url="{% url 'videos-download-file' account=current_account file_id=v.id %}?name={{ v.name|urlencode }}">
+                    <input type="checkbox" class="vcheck" name="file_ids" value="{{ v.id }}" data-url="{{ v.download_url }}" data-name="{{ v.name }}">
                     <div class="vinfo">
                         <div class="nm">{{ v.name }}</div>
                         <div class="mt">{{ v.size_mo }} Mo | {{ v.resolution }} | {{ v.date }}</div>
                     </div>
-                    <a href="{{ v.download_url }}" class="btn grey small-btn" download>Telecharger</a>
+                    <a href="{{ v.download_url }}" class="btn grey small-btn row-dl" data-orig-href="{{ v.download_url }}" download>Telecharger</a>
                 </div>
                 {% endfor %}
             </form>
@@ -122,12 +152,17 @@
         {% endif %}
     </div>
 <script>
-document.getElementById('check-all').addEventListener('change', function() {
-    var boxes = document.querySelectorAll('input[name="file_ids"]');
-    for (var i = 0; i < boxes.length; i++) { boxes[i].checked = this.checked; }
-});
+var checkAll = document.getElementById('check-all');
+if (checkAll) {
+    checkAll.addEventListener('change', function() {
+        var boxes = document.querySelectorAll('input[name="file_ids"]');
+        for (var i = 0; i < boxes.length; i++) {
+            if (!boxes[i].disabled) { boxes[i].checked = this.checked; }
+        }
+    });
+}
 function downloadSelected() {
-    var boxes = document.querySelectorAll('input[name="file_ids"]:checked');
+    var boxes = document.querySelectorAll('input[name="file_ids"]:checked:not(:disabled)');
     if (boxes.length === 0) { alert('Selectionnez au moins une video.'); return; }
     var i = 0;
     function next() {
@@ -143,6 +178,191 @@ function downloadSelected() {
     }
     next();
 }
+
+// --- Telechargement automatique de toutes les videos du compte ------------
+(function() {
+    var box = document.getElementById('dl-box');
+    if (!box) { return; }
+    var ACCOUNT = box.getAttribute('data-account') || '{{ current_account|escapejs }}';
+    var STORE_KEY = 'yanaboucut_dl_v1_account_' + ACCOUNT;
+    var rows = Array.prototype.slice.call(document.querySelectorAll('[data-video-row]'));
+    var items = rows.map(function(row) {
+        return {
+            id: row.getAttribute('data-video-id'),
+            name: row.getAttribute('data-video-name') || 'video.mp4',
+            url: row.getAttribute('data-video-url'),
+            row: row
+        };
+    });
+    if (!items.length) { return; }
+
+    var done = new Set();
+    try {
+        var saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+        (saved.done || []).forEach(function(id) { if (typeof id === 'string') { done.add(id); } });
+    } catch (e) {}
+    var validIds = new Set(items.map(function(it) { return it.id; }));
+    Array.from(done).forEach(function(id) { if (!validIds.has(id)) { done.delete(id); } });
+
+    var running = false, stopRequested = false, controller = null, currentItem = null, lastError = '';
+    var btn = document.getElementById('dl-all-btn');
+    var resetBtn = document.getElementById('dl-reset-btn');
+    var fill = document.getElementById('dl-fill');
+    var statusEl = document.getElementById('dl-status');
+
+    function save() {
+        try {
+            localStorage.setItem(STORE_KEY, JSON.stringify({done: Array.from(done), updated: Date.now()}));
+        } catch (e) {}
+    }
+    function sleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
+    function pct() { return items.length ? Math.round(done.size * 100 / items.length) : 0; }
+
+    function applyRows() {
+        items.forEach(function(it) {
+            var row = it.row;
+            var isDone = done.has(it.id);
+            var cb = row.querySelector('.vcheck');
+            var link = row.querySelector('.row-dl');
+            row.classList.toggle('done', isDone);
+            row.classList.toggle('current', running && currentItem === it);
+            if (cb) {
+                cb.disabled = isDone;
+                if (isDone) { cb.checked = false; }
+            }
+            if (link) {
+                if (isDone) {
+                    link.textContent = 'Téléchargée ✓';
+                    link.classList.add('disabled');
+                    link.removeAttribute('href');
+                } else {
+                    link.textContent = 'Telecharger';
+                    link.classList.remove('disabled');
+                    link.setAttribute('href', link.getAttribute('data-orig-href'));
+                }
+            }
+        });
+    }
+
+    function updateUI() {
+        var total = items.length, count = done.size, p = pct();
+        var complete = total > 0 && count >= total;
+        fill.style.width = p + '%';
+        resetBtn.style.display = (count > 0 && !running) ? '' : 'none';
+        if (complete) {
+            btn.disabled = true;
+            btn.className = 'btn green';
+            btn.textContent = 'Tout est téléchargé (' + p + ' %)';
+            statusEl.textContent = 'Terminé : ' + count + ' / ' + total + ' vidéos téléchargées. Les lignes téléchargées sont grisées et barrées.';
+        } else if (running) {
+            btn.disabled = false;
+            btn.className = 'btn dark';
+            btn.textContent = 'Mettre en pause (' + p + ' %)';
+            statusEl.textContent = 'Téléchargement de ' + (count + 1) + ' / ' + total + (currentItem ? ' : ' + currentItem.name : '') + '…';
+        } else if (count > 0 || lastError) {
+            btn.disabled = false;
+            btn.className = 'btn indigo';
+            btn.textContent = 'Reprendre (' + p + ' %)';
+            if (lastError) {
+                statusEl.textContent = 'En pause à ' + count + ' / ' + total + ' (' + lastError + '). Cliquez sur « Reprendre » pour continuer à la prochaine vidéo non téléchargée.';
+            } else {
+                statusEl.textContent = 'En pause à ' + count + ' / ' + total + ' vidéos. Cliquez sur « Reprendre » pour continuer là où vous en étiez.';
+            }
+        } else {
+            btn.disabled = false;
+            btn.className = 'btn green';
+            btn.textContent = 'Tout télécharger (' + p + ' %)';
+            statusEl.textContent = total + ' vidéos à télécharger, de la plus ancienne (1) à la plus récente (' + total + ').';
+        }
+        applyRows();
+    }
+
+    function triggerBrowserDownload(blob, filename) {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename || 'video.mp4';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
+    }
+
+    async function runLoop() {
+        if (running) { return; }
+        running = true;
+        stopRequested = false;
+        lastError = '';
+        currentItem = null;
+        updateUI();
+        while (!stopRequested) {
+            var next = items.find(function(it) { return !done.has(it.id); });
+            if (!next) { break; }
+            currentItem = next;
+            updateUI();
+            controller = new AbortController();
+            try {
+                var res = await fetch(next.url, {cache: 'no-store', credentials: 'same-origin', signal: controller.signal});
+                if (!res.ok) {
+                    var detail = '';
+                    try { detail = (await res.text()).slice(0, 180); } catch (e2) {}
+                    throw new Error('HTTP ' + res.status + (detail ? ' : ' + detail : ''));
+                }
+                var blob = await res.blob();
+                if (stopRequested) { break; }
+                triggerBrowserDownload(blob, next.name);
+                done.add(next.id);
+                save();
+                lastError = '';
+                currentItem = null;
+                updateUI();
+                await sleep(900);
+            } catch (err) {
+                if (err && err.name === 'AbortError') {
+                    if (!lastError) { lastError = 'téléchargement arrêté'; }
+                } else {
+                    lastError = (err && err.message) ? err.message : 'connexion interrompue';
+                }
+                break;
+            } finally {
+                controller = null;
+            }
+        }
+        if (!stopRequested && items.every(function(it) { return done.has(it.id); })) { lastError = ''; }
+        running = false;
+        currentItem = null;
+        updateUI();
+    }
+
+    btn.addEventListener('click', function() {
+        if (running) {
+            stopRequested = true;
+            if (controller) { controller.abort(); }
+            return;
+        }
+        runLoop();
+    });
+
+    resetBtn.addEventListener('click', function() {
+        if (running) { return; }
+        if (!confirm('Effacer l\'historique de téléchargement de ce compte ? Les vidéos déjà téléchargées ne seront plus grisées.')) { return; }
+        done.clear();
+        lastError = '';
+        save();
+        updateUI();
+    });
+
+    window.addEventListener('offline', function() {
+        if (running) {
+            lastError = 'connexion internet perdue';
+            stopRequested = true;
+            if (controller) { controller.abort(); }
+        }
+    });
+
+    updateUI();
+})();
 </script>
 </body>
 </html>

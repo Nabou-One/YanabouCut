@@ -248,6 +248,41 @@ class DriveAPI:
                    json={"trashed": True})
         return True
 
+    def open_download(self, file_id):
+        """Ouvre le flux media d'un fichier Drive (reponse requests stream=True).
+
+        Sert au relais de telechargement -> navigateur. L'appelant DOIT fermer
+        la reponse (resp.close()) apres lecture.
+        """
+        url = f"{API_BASE}/files/{file_id}"
+        params = {"alt": "media", "supportsAllDrives": "true"}
+        kwargs = {"params": params, "stream": True, "timeout": TIMEOUT_UPLOAD,
+                  "proxies": _proxy_dict()}
+        try:
+            resp = requests.get(url, headers=self._headers(), **kwargs)
+        except requests.RequestException as e:
+            raise DriveError(f"Reseau : {e}")
+        if resp.status_code == 401 and self._creds.refresh_token:
+            try:
+                self._creds.refresh(Request())
+                token_path(self.account).write_text(self._creds.to_json(), encoding="utf-8")
+            except Exception as e:
+                resp.close()
+                raise DriveError(f"Re-authentification impossible : {e}")
+            resp.close()
+            try:
+                resp = requests.get(url, headers=self._headers(), **kwargs)
+            except requests.RequestException as e:
+                raise DriveError(f"Reseau : {e}")
+        if resp.status_code >= 400:
+            body = resp.text[:300]
+            status = resp.status_code
+            resp.close()
+            if status in (403, 429) and ("storageQuotaExceeded" in body or "quotaExceeded" in body):
+                raise DriveQuotaError(f"storageQuotaExceeded (compte {self.account})")
+            raise DriveError(f"HTTP {status} : {body}")
+        return resp
+
     def upload(self, folder_id, local_path, drive_name, update_id=None):
         """Envoi avec reprise (resumable). Retourne l'ID du fichier."""
         size = Path(local_path).stat().st_size
