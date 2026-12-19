@@ -179,9 +179,16 @@ if (checkAll) {
     });
 }
 function downloadSelected() {
-    // Remplace plus bas par la version robuste (une fois les lignes videos lues).
-    var boxes = document.querySelectorAll('input[name="file_ids"]:checked:not(:disabled)');
+    var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name="file_ids"]:checked:not(:disabled)'));
     if (boxes.length === 0) { alert('Selectionnez au moins une video.'); return; }
+    // Telechargement dans l'ordre croissant : video_23, video_24, ... video_45
+    boxes.sort(function(a, b) {
+        var ra = a.closest('[data-video-row]');
+        var rb = b.closest('[data-video-row]');
+        var na = ra ? videoNumber(ra) : 0;
+        var nb = rb ? videoNumber(rb) : 0;
+        return na - nb;
+    });
     var i = 0;
     function next() {
         if (i >= boxes.length) return;
@@ -306,9 +313,6 @@ document.addEventListener('change', function(e) {
     var failed = new Set();
     var consecutiveFailures = 0;
     var networkPause = false;
-    var activeQueue = null;        // ids du lot en cours (selection) ou null = tout
-    var activeMode = 'all';
-    var paused = done.size > 0 && done.size < items.length;
     var MAX_ATTEMPTS = 5;          // essais automatiques par video
     var MAX_CONSECUTIVE = 3;       // pause seulement apres 3 videos en echec de suite
     var btn = document.getElementById('dl-all-btn');
@@ -323,20 +327,6 @@ document.addEventListener('change', function(e) {
     }
     function sleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
     function pct() { return items.length ? Math.round(done.size * 100 / items.length) : 0; }
-    function scopeItems() {
-        if (!activeQueue) { return items; }
-        var byId = {};
-        items.forEach(function(it) { byId[it.id] = it; });
-        var out = [];
-        activeQueue.forEach(function(id) { if (byId[id]) { out.push(byId[id]); } });
-        return out;
-    }
-    function scopePct() {
-        var list = scopeItems();
-        if (!list.length) { return pct(); }
-        var n = list.filter(function(it) { return done.has(it.id); }).length;
-        return Math.round(n * 100 / list.length);
-    }
 
     function applyRows() {
         items.forEach(function(it) {
@@ -367,12 +357,7 @@ document.addEventListener('change', function(e) {
     }
 
     function updateUI() {
-        var total = items.length, count = done.size;
-        var list = scopeItems();
-        var scopeTotal = list.length;
-        var scopeDone = list.filter(function(it) { return done.has(it.id); }).length;
-        var selectionMode = activeMode === 'selection' && !!activeQueue;
-        var p = selectionMode ? scopePct() : pct();
+        var total = items.length, count = done.size, p = pct();
         var complete = total > 0 && count >= total;
         fill.style.width = p + '%';
         resetBtn.style.display = ((count > 0 || failed.size > 0) && !running) ? '' : 'none';
@@ -385,31 +370,27 @@ document.addEventListener('change', function(e) {
             btn.disabled = false;
             btn.className = 'btn dark';
             btn.textContent = 'Mettre en pause (' + p + ' %)';
-            statusEl.textContent = (selectionMode ? 'Sélection : téléchargement de ' : 'Téléchargement de ') + (scopeDone + 1) + ' / ' + scopeTotal + (currentItem ? ' : ' + currentItem.name : '') + '…';
-        } else if (paused || failed.size > 0 || lastError) {
+            statusEl.textContent = 'Téléchargement de ' + (count + 1) + ' / ' + total + (currentItem ? ' : ' + currentItem.name : '') + '…';
+        } else if (count > 0 || failed.size > 0 || lastError) {
             btn.disabled = false;
             if (failed.size > 0) {
                 btn.className = 'btn red';
-                btn.textContent = (selectionMode ? 'Réessayer la sélection' : 'Réessayer les échecs') + ' (' + p + ' %)';
-                statusEl.textContent = failed.size + ' vidéo(s) en échec' + (selectionMode ? ' dans la sélection' : '') + '. Cliquez pour reprendre ; les autres restent téléchargées.';
+                btn.textContent = 'Réessayer les échecs (' + p + ' %)';
+                statusEl.textContent = failed.size + ' vidéo(s) en échec. Cliquez sur « Réessayer les échecs » pour les reprendre ; les autres restent téléchargées.';
             } else {
                 btn.className = 'btn indigo';
-                btn.textContent = (selectionMode ? 'Reprendre la sélection' : 'Reprendre') + ' (' + p + ' %)';
+                btn.textContent = 'Reprendre (' + p + ' %)';
                 if (lastError) {
-                    statusEl.textContent = 'En pause à ' + scopeDone + ' / ' + scopeTotal + ' (' + lastError + '). Cliquez sur « ' + (selectionMode ? 'Reprendre la sélection' : 'Reprendre') + ' » pour continuer.';
+                    statusEl.textContent = 'En pause à ' + count + ' / ' + total + ' (' + lastError + '). Cliquez sur « Reprendre » pour continuer à la prochaine vidéo non téléchargée.';
                 } else {
-                    statusEl.textContent = 'En pause à ' + scopeDone + ' / ' + scopeTotal + (selectionMode ? ' de la sélection' : ' vidéos') + '. Cliquez sur « ' + (selectionMode ? 'Reprendre la sélection' : 'Reprendre') + ' » pour continuer là où vous en étiez.';
+                    statusEl.textContent = 'En pause à ' + count + ' / ' + total + ' vidéos. Cliquez sur « Reprendre » pour continuer là où vous en étiez.';
                 }
             }
         } else {
             btn.disabled = false;
             btn.className = 'btn green';
             btn.textContent = 'Tout télécharger (' + p + ' %)';
-            if (count > 0) {
-                statusEl.textContent = count + ' / ' + total + ' vidéos déjà téléchargées. Cliquez sur « Tout télécharger » pour continuer, ou sélectionnez une plage.';
-            } else {
-                statusEl.textContent = total + ' vidéos à télécharger, de la plus ancienne (1) à la plus récente (' + total + ').';
-            }
+            statusEl.textContent = total + ' vidéos à télécharger, de la plus ancienne (1) à la plus récente (' + total + ').';
         }
         applyRows();
     }
@@ -428,7 +409,7 @@ document.addEventListener('change', function(e) {
         setTimeout(function() { URL.revokeObjectURL(url); }, 4000);
     }
 
-    async function runLoop(queue, mode) {
+    async function runLoop() {
         if (running) { return; }
         running = true;
         stopRequested = false;
@@ -436,14 +417,11 @@ document.addEventListener('change', function(e) {
         currentItem = null;
         failed.clear();
         consecutiveFailures = 0;
-        activeMode = mode || 'all';
-        paused = false;
-        var startQueue = (queue || items).filter(function(it) { return !done.has(it.id); });
-        activeQueue = activeMode === 'selection' ? startQueue.map(function(it) { return it.id; }) : null;
         updateUI();
-        for (var qi = 0; qi < startQueue.length; qi++) {
+        var queue = items.filter(function(it) { return !done.has(it.id); });
+        for (var qi = 0; qi < queue.length; qi++) {
             if (stopRequested) { break; }
-            var next = startQueue[qi];
+            var next = queue[qi];
             var ok = false;
             for (var attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
                 if (stopRequested) { break; }
@@ -503,14 +481,8 @@ document.addEventListener('change', function(e) {
             }
         }
         if (!stopRequested && items.every(function(it) { return done.has(it.id); })) { lastError = ''; }
-        paused = stopRequested || failed.size > 0 || !!lastError;
         running = false;
         currentItem = null;
-        var remaining = activeQueue ? activeQueue.filter(function(id) { return !done.has(id); }).length : 0;
-        if (activeMode === 'all' || remaining === 0) {
-            activeQueue = null;
-            activeMode = 'all';
-        }
         updateUI();
     }
 
@@ -520,46 +492,8 @@ document.addEventListener('change', function(e) {
             if (controller) { controller.abort(); }
             return;
         }
-        if (activeQueue && activeQueue.length) {
-            var byId = {};
-            items.forEach(function(it) { byId[it.id] = it; });
-            var q = [];
-            activeQueue.forEach(function(id) {
-                var it = byId[id];
-                if (it && !done.has(it.id)) { q.push(it); }
-            });
-            if (q.length) { runLoop(q, activeMode); return; }
-            activeQueue = null;
-            activeMode = 'all';
-        }
-        runLoop(items.filter(function(it) { return !done.has(it.id); }), 'all');
+        runLoop();
     });
-
-    // Telecharger la selection dans l'ordre croissant (23, 24, 25...), avec la
-    // meme mecanique fiable que « Tout telecharger ».
-    window.downloadSelected = function() {
-        if (running) {
-            if (activeMode === 'selection') {
-                stopRequested = true;
-                if (controller) { controller.abort(); }
-            } else {
-                alert('Un telechargement est deja en cours. Utilisez « Mettre en pause ».');
-            }
-            return;
-        }
-        var boxes = document.querySelectorAll('input[name="file_ids"]:checked:not(:disabled)');
-        if (boxes.length === 0) { alert('Selectionnez au moins une video.'); return; }
-        var byId = {};
-        items.forEach(function(it) { byId[it.id] = it; });
-        var selected = [];
-        for (var i = 0; i < boxes.length; i++) {
-            var it = byId[boxes[i].value];
-            if (it && !done.has(it.id)) { selected.push(it); }
-        }
-        selected.sort(function(a, b) { return videoNumber(a.row) - videoNumber(b.row); });
-        if (selected.length === 0) { alert('Les videos selectionnees sont deja telechargees.'); return; }
-        runLoop(selected, 'selection');
-    };
 
     resetBtn.addEventListener('click', function() {
         if (running) { return; }
@@ -567,9 +501,6 @@ document.addEventListener('change', function(e) {
         done.clear();
         failed.clear();
         lastError = '';
-        activeQueue = null;
-        activeMode = 'all';
-        paused = false;
         save();
         updateUI();
     });
