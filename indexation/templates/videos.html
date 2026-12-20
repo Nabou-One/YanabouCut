@@ -127,15 +127,8 @@ document.getElementById('check-all').addEventListener('change', function() {
     for (var i = 0; i < boxes.length; i++) { boxes[i].checked = this.checked; }
 });
 function downloadSelected() {
-    var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name="file_ids"]:checked'));
+    var boxes = document.querySelectorAll('input[name="file_ids"]:checked');
     if (boxes.length === 0) { alert('Selectionnez au moins une video.'); return; }
-    // Telecharge dans l'ordre croissant des numeros : video_2, video_6, video_9...
-    function videoNum(box) {
-        var name = box.getAttribute('data-name') || '';
-        var m = name.match(/video[_\-\s]*(\d+)/i) || name.match(/(\d+)/);
-        return m ? parseInt(m[1], 10) : Infinity;
-    }
-    boxes.sort(function(a, b) { return videoNum(a) - videoNum(b); });
     var i = 0;
     function next() {
         if (i >= boxes.length) return;
