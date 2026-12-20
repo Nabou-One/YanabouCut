@@ -54,6 +54,13 @@
         .vinfo .nm { font-weight: 700; font-size: .88rem; word-break: break-all; }
         .vinfo .mt { font-size: .75rem; color: #6b7280; }
         .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+        .range { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .range input[type=number] {
+            width: 72px; min-height: 38px; border: 1px solid #cbd5e1; border-radius: 10px;
+            padding: 6px 8px; font-size: .9rem; color: #1f2937; background: #fff;
+        }
+        .range input[type=number]:focus { outline: 2px solid #c7d2fe; border-color: #4f46e5; }
+        .vrow.selected { background: #eef2ff; border-radius: 10px; }
         .small { font-size: .78rem; color: #6b7280; }
         .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
         .toolbar a { color: #4f46e5; font-weight: 700; text-decoration: none; font-size: .9rem; }
@@ -102,6 +109,13 @@
                 {% csrf_token %}
                 <div class="actions">
                     <label class="small"><input type="checkbox" id="check-all" style="width:18px;height:18px;vertical-align:middle;"> Toutes</label>
+                    <span class="range">
+                        <span class="small">Plage :</span>
+                        <input type="number" id="range-from" min="1" max="9999" inputmode="numeric" placeholder="2" aria-label="Premier numero de video">
+                        <span class="small">à</span>
+                        <input type="number" id="range-to" min="1" max="9999" inputmode="numeric" placeholder="4" aria-label="Dernier numero de video">
+                        <button type="button" class="btn grey small-btn" onclick="selectRange()">Sélectionner la plage</button>
+                    </span>
                     <button type="button" class="btn indigo small-btn" onclick="downloadSelected()">Telecharger la selection</button>
                     <button type="submit" class="btn red small-btn" onclick="return confirm('Mettre a la corbeille les videos selectionnees ?')">Supprimer la selection</button>
                 </div>
@@ -122,10 +136,74 @@
         {% endif %}
     </div>
 <script>
+function boxVideoNumber(box) {
+    var name = box.getAttribute('data-name') || '';
+    var m = name.match(/video[_\-\s]*(\d+)/i) || name.match(/(\d+)/);
+    return m ? parseInt(m[1], 10) : null;
+}
+function highlightRow(box) {
+    var row = box.closest ? box.closest('.vrow') : null;
+    if (row) { row.classList.toggle('selected', box.checked); }
+}
+function syncCheckAll() {
+    var all = document.getElementById('check-all');
+    if (!all) { return; }
+    var boxes = document.querySelectorAll('input[name="file_ids"]');
+    var checked = 0;
+    for (var i = 0; i < boxes.length; i++) { if (boxes[i].checked) { checked++; } }
+    all.checked = boxes.length > 0 && checked === boxes.length;
+}
 document.getElementById('check-all').addEventListener('change', function() {
     var boxes = document.querySelectorAll('input[name="file_ids"]');
-    for (var i = 0; i < boxes.length; i++) { boxes[i].checked = this.checked; }
+    for (var i = 0; i < boxes.length; i++) {
+        boxes[i].checked = this.checked;
+        highlightRow(boxes[i]);
+    }
 });
+document.addEventListener('change', function(e) {
+    if (e.target && e.target.name === 'file_ids') {
+        highlightRow(e.target);
+        syncCheckAll();
+    }
+});
+// Selection par plage : deux numeros, ex. 2 et 4 cochent video_2 a video_4.
+function selectRange() {
+    var fromEl = document.getElementById('range-from');
+    var toEl = document.getElementById('range-to');
+    if (!fromEl || !toEl) { return; }
+    if (fromEl.value === '' || toEl.value === '') {
+        alert('Entrez deux numeros de videos (ex. 2 et 4).');
+        return;
+    }
+    var from = parseInt(fromEl.value, 10);
+    var to = parseInt(toEl.value, 10);
+    if (!isFinite(from) || !isFinite(to) || from < 1 || to < 1) {
+        alert('Entrez deux numeros de videos valides (ex. 2 et 4).');
+        return;
+    }
+    if (from > to) { var tmp = from; from = to; to = tmp; }
+    var boxes = document.querySelectorAll('input[name="file_ids"]');
+    var count = 0;
+    for (var i = 0; i < boxes.length; i++) {
+        var n = boxVideoNumber(boxes[i]);
+        boxes[i].checked = (n !== null && n >= from && n <= to);
+        highlightRow(boxes[i]);
+        if (boxes[i].checked) { count++; }
+    }
+    syncCheckAll();
+    if (count === 0) { alert('Aucune video entre video_' + from + ' et video_' + to + '.'); }
+}
+(function() {
+    var ids = ['range-from', 'range-to'];
+    for (var i = 0; i < ids.length; i++) {
+        var el = document.getElementById(ids[i]);
+        if (el) {
+            el.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') { e.preventDefault(); selectRange(); }
+            });
+        }
+    }
+})();
 function downloadSelected() {
     var boxes = document.querySelectorAll('input[name="file_ids"]:checked');
     if (boxes.length === 0) { alert('Selectionnez au moins une video.'); return; }
